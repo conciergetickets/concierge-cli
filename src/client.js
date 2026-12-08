@@ -14,13 +14,12 @@ export class ApiError extends Error {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export class Client {
-  constructor({ apiKey, mcpKey, guildId, baseUrl, fetch = globalThis.fetch, maxRetries = 2, timeoutMs = 30000 }) {
-    Object.assign(this, { apiKey, mcpKey, guildId, baseUrl: baseUrl.replace(/\/+$/, ""), fetch, maxRetries, timeoutMs });
+  constructor({ apiKey, mcpKey, accountToken, guildId, baseUrl, fetch = globalThis.fetch, maxRetries = 2, timeoutMs = 30000 }) {
+    Object.assign(this, { apiKey, mcpKey, accountToken, guildId, baseUrl: baseUrl.replace(/\/+$/, ""), fetch, maxRetries, timeoutMs });
     this.nextId = 1;
   }
 
   async request(path, { method = "GET", query, body, headers = {} } = {}) {
-    if (!this.guildId) throw new ApiError("No guild ID. Run `concierge login` or pass --guild-id.", 0);
     const url = new URL(this.baseUrl + path);
     for (const [k, v] of Object.entries(query ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
     const h = { "User-Agent": `concierge-cli/${VERSION}`, ...headers };
@@ -45,7 +44,19 @@ export class Client {
     }
   }
 
+  #needGuild() {
+    if (!this.guildId) throw new ApiError("No guild ID. Run `concierge login` or pass --guild-id.", 0);
+  }
+
+  /** Dashboard route (path relative to /api/v1) authenticated with the account token (cpat_). */
+  async dashboard(method, path, { query, body } = {}) {
+    if (!this.accountToken) throw new ApiError("No account token. Run `concierge login --account-token cpat_...` or set CONCIERGE_ACCOUNT_TOKEN.", 0);
+    const res = await this.request(`/api/v1${path.startsWith("/") ? path : `/${path}`}`, { method, query, body, headers: { Authorization: `Bearer ${this.accountToken}` } });
+    return readBody(res);
+  }
+
   async rest(path, opts = {}) {
+    this.#needGuild();
     if (!this.apiKey) throw new ApiError("No API key. Run `concierge login` or set CONCIERGE_API_KEY.", 0);
     const res = await this.request(`/api/v1/ext/${encodeURIComponent(this.guildId)}${path}`, { ...opts, headers: { Authorization: `Bearer ${this.apiKey}` } });
     return readBody(res);
@@ -68,6 +79,7 @@ export class Client {
   }
 
   async #send(method, params, notification = false) {
+    this.#needGuild();
     if (!this.mcpKey) throw new ApiError("No MCP key. Run `concierge login` or set CONCIERGE_MCP_KEY.", 0);
     const headers = { Authorization: `Bearer ${this.mcpKey}`, Accept: "application/json, text/event-stream" };
     if (this.sessionId) headers["mcp-session-id"] = this.sessionId;

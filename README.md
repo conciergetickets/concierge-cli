@@ -22,6 +22,21 @@ concierge --profile work tickets list
 
 Keys are stored in `~/.config/concierge/config.json` (or `$XDG_CONFIG_HOME/concierge/config.json`, or `$CONCIERGE_CONFIG`) with mode 0600. Precedence: flags (`--api-key`, `--mcp-key`, `--guild-id`, `--base-url`) > env (`CONCIERGE_API_KEY`, `CONCIERGE_MCP_KEY`, `CONCIERGE_GUILD_ID`, `CONCIERGE_BASE_URL`, `CONCIERGE_PROFILE`) > profile.
 
+## Account token (full account access)
+
+An account token (`cpat_...`) acts as you on every dashboard route across all servers you manage. It is only used by `account` and `api`; the other commands keep using the REST/MCP keys.
+
+```sh
+concierge login --account-token cpat_...
+concierge account me
+concierge account guilds
+concierge account tokens create ci        # prints the token once
+concierge account tokens list
+concierge account tokens revoke <id>
+concierge api GET /guilds/123/panels      # any /api/v1 dashboard route
+concierge api PATCH /guilds/123/panels/p1 --json '{"name":"Support"}'
+```
+
 ## Commands
 
 | Command | Notes |

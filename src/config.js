@@ -29,6 +29,7 @@ export function resolveSettings(flags, env = process.env, path = configPath()) {
   return {
     apiKey: flags["api-key"] || env.CONCIERGE_API_KEY || profile.apiKey,
     mcpKey: flags["mcp-key"] || env.CONCIERGE_MCP_KEY || profile.mcpKey,
+    accountToken: flags["account-token"] || env.CONCIERGE_ACCOUNT_TOKEN || profile.accountToken,
     guildId: flags["guild-id"] || env.CONCIERGE_GUILD_ID || profile.guildId,
     baseUrl: flags["base-url"] || env.CONCIERGE_BASE_URL || profile.baseUrl || "https://api.conciergetickets.net",
   };

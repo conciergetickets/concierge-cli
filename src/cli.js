@@ -11,7 +11,7 @@ export const HELP = `concierge ${VERSION} - command line for Concierge (https://
 
 Usage: concierge <command> [options]
 
-  login                         Save API key, MCP key and guild ID (--profile NAME)
+  login                         Save API key, MCP key, account token and guild ID (--profile NAME)
   tickets list                  [--status S] [--agent ID] [--user ID] [--limit N] [--offset N]
   tickets search <query>        [--limit N]
   tickets get <id>
@@ -23,16 +23,20 @@ Usage: concierge <command> [options]
   tools list [--search TEXT]
   tools describe <name>
   tools call <name>             --arg k=v ... | --json '{...}'
+  account me | guilds           Account token (cpat_) info
+  account tokens list | create <name> | revoke <id>
+  api <METHOD> <path>           Raw dashboard call with the account token; path relative to /api/v1
+                                (e.g. /guilds/123/panels)  [--json '{...}'] [--arg k=v query]
   webhooks verify               --secret S --signature SIG [--file F] (reads stdin otherwise)
   webhooks listen               --secret S [--port 8787] [--tolerance 300]
 
-Global: --json (raw JSON output)  --profile NAME  --api-key  --mcp-key  --guild-id  --base-url
-Env: CONCIERGE_API_KEY CONCIERGE_MCP_KEY CONCIERGE_GUILD_ID CONCIERGE_BASE_URL CONCIERGE_PROFILE
+Global: --json (raw JSON output)  --profile NAME  --api-key  --mcp-key  --account-token  --guild-id  --base-url
+Env: CONCIERGE_API_KEY CONCIERGE_MCP_KEY CONCIERGE_ACCOUNT_TOKEN CONCIERGE_GUILD_ID CONCIERGE_BASE_URL CONCIERGE_PROFILE
 Config: ${configPath()}`;
 
 const OPTIONS = {
   json: { type: "boolean" }, input: { type: "string" }, help: { type: "boolean", short: "h" }, version: { type: "boolean", short: "v" },
-  profile: { type: "string" }, "api-key": { type: "string" }, "mcp-key": { type: "string" }, "guild-id": { type: "string" }, "base-url": { type: "string" },
+  profile: { type: "string" }, "api-key": { type: "string" }, "mcp-key": { type: "string" }, "account-token": { type: "string" }, "guild-id": { type: "string" }, "base-url": { type: "string" },
   status: { type: "string" }, agent: { type: "string" }, user: { type: "string" }, offset: { type: "string" }, priority: { type: "string" }, limit: { type: "string" }, days: { type: "string" },
   format: { type: "string" }, "min-rating": { type: "string" }, title: { type: "string" }, content: { type: "string" }, tags: { type: "string" },
   set: { type: "string", multiple: true }, arg: { type: "string", multiple: true }, search: { type: "string" },
@@ -99,18 +103,26 @@ export async function run(argv, io = {}) {
   const print = (data, columns) => out(values.json ? JSON.stringify(data, null, 2) : render(data, columns));
 
   try {
+    if (cmd === "api") {
+      let body;
+      if (values.input) try { body = JSON.parse(values.input); } catch { throw new UsageError("--json value is not valid JSON"); }
+      const data = await client.dashboard(need(sub, "METHOD").toUpperCase(), need(rest[0], "path"), { body, query: parsePairs(values.arg) });
+      return data === undefined ? 0 : (typeof data === "string" ? out(data) : out(JSON.stringify(data, null, 2)), 0);
+    }
     switch (`${cmd} ${sub ?? ""}`.trim()) {
       case "login": {
         const ask = io.prompt ?? (async (q) => { const rl = createInterface({ input: stdin, output: stderr }); try { return (await rl.question(q)).trim(); } finally { rl.close(); } });
         const v = {
           apiKey: values["api-key"] ?? (await ask("REST API key (conc_..., blank to skip): ")),
           mcpKey: values["mcp-key"] ?? (await ask("MCP key (blank to skip): ")),
-          guildId: values["guild-id"] ?? (await ask("Discord server (guild) ID: ")),
+          // Only prompt when fully interactive, so existing scripted `login --api-key ...` calls don't block.
+          accountToken: values["account-token"] ?? (values["api-key"] || values["mcp-key"] || values["guild-id"] ? undefined : await ask("Account token (cpat_..., blank to skip): ")),
+          guildId: values["guild-id"] ?? (values["account-token"] ? undefined : await ask("Discord server (guild) ID (blank to skip with an account token): ")),
           baseUrl: values["base-url"],
         };
         const name = values.profile || "default";
         const saved = saveProfile(name, v, cfgFile);
-        if (!saved.guildId) throw new UsageError("A guild ID is required");
+        if (!saved.guildId && !saved.accountToken) throw new UsageError("A guild ID (or an account token) is required");
         out(`Saved profile "${name}" to ${cfgFile}`);
         return 0;
       }
@@ -190,6 +202,23 @@ export async function run(argv, io = {}) {
       }
       case "tools call":
         return print(await client.callTool(need(rest[0], "tool name"), inputObject(values, "arg"))), 0;
+      case "account me":
+        return print(await client.dashboard("GET", "/auth/me")), 0;
+      case "account guilds":
+        return print(await client.dashboard("GET", "/auth/guilds"), ["id", "name"]), 0;
+      case "account tokens": {
+        const [action, arg] = rest;
+        if (action === "list") return print(await client.dashboard("GET", "/auth/tokens"), ["id", "name", "prefix", "createdAt", "lastUsedAt"]), 0;
+        if (action === "create") {
+          const t = await client.dashboard("POST", "/auth/tokens", { body: { name: need(arg, "token name") } });
+          return values.json ? print(t) : out(`Created ${t.name} (${t.id}). Token (shown once):\n${t.token}`), 0;
+        }
+        if (action === "revoke") {
+          await client.dashboard("DELETE", `/auth/tokens/${encodeURIComponent(need(arg, "token id"))}`);
+          return values.json ? print({ revoked: arg }) : out(`Revoked ${arg}`), 0;
+        }
+        throw new UsageError("Usage: concierge account tokens list | create <name> | revoke <id>");
+      }
       case "webhooks verify": {
         const raw = values.file ? readFileSync(values.file) : await readStdin(stdin);
         const event = verify(raw, need(values.signature, "--signature"), need(values.secret ?? env.CONCIERGE_WEBHOOK_SECRET, "--secret"), { toleranceSec: num(values.tolerance) ?? 300 });

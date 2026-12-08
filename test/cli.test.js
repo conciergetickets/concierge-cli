@@ -53,7 +53,7 @@ test("login writes 0600 config, merges profiles", async () => {
 test("settings precedence: flags > env > profile", () => {
   const p = tmpCfg();
   saveProfile("default", { apiKey: "file", guildId: "gf" }, p);
-  assert.deepEqual(resolveSettings({}, {}, p), { apiKey: "file", mcpKey: undefined, guildId: "gf", baseUrl: "https://api.conciergetickets.net" });
+  assert.deepEqual(resolveSettings({}, {}, p), { apiKey: "file", mcpKey: undefined, accountToken: undefined, guildId: "gf", baseUrl: "https://api.conciergetickets.net" });
   assert.equal(resolveSettings({}, { CONCIERGE_API_KEY: "env" }, p).apiKey, "env");
   assert.equal(resolveSettings({ "api-key": "flag" }, { CONCIERGE_API_KEY: "env" }, p).apiKey, "flag");
   assert.equal(configPath({ XDG_CONFIG_HOME: "/x" }), "/x/concierge/config.json");
@@ -140,4 +140,30 @@ test("webhooks listen accepts signed and rejects unsigned requests", async () =>
   assert.match(a.out, /ticket_created/);
   assert.match(a.out, /"id": "t9"/);
   assert.match(a.err, /rejected POST/);
+});
+
+test("account + api use the cpat_ token on dashboard routes", async () => {
+  const calls = [];
+  const fetch = async (url, init) => { calls.push({ url: String(url), init }); return init.method === "DELETE" ? new Response(null, { status: 204 }) : json({ id: "k1", name: "ci", token: "cpat_new" }); };
+  const env = { CONCIERGE_ACCOUNT_TOKEN: "cpat_x" };
+  const a = io({ env, fetch });
+  assert.equal(await run(["account", "me"], a), 0);
+  assert.equal(await run(["account", "tokens", "create", "ci"], a), 0);
+  assert.match(a.out, /cpat_new/);
+  assert.equal(await run(["account", "tokens", "revoke", "k1"], a), 0);
+  assert.equal(await run(["api", "patch", "/guilds/9/panels/p1", "--json", '{"x":1}'], a), 0);
+  assert.deepEqual(calls.map((c) => `${c.init.method} ${c.url}`), [
+    "GET http://api.conciergetickets.net/api/v1/auth/me".replace("http:", "https:"), "POST https://api.conciergetickets.net/api/v1/auth/tokens",
+    "DELETE https://api.conciergetickets.net/api/v1/auth/tokens/k1", "PATCH https://api.conciergetickets.net/api/v1/guilds/9/panels/p1"]);
+  assert.equal(calls[0].init.headers.Authorization, "Bearer cpat_x");
+  assert.equal(calls[3].init.body, '{"x":1}');
+  const b = io({ fetch });
+  assert.equal(await run(["account", "me"], b), 1);
+  assert.match(b.err, /No account token/);
+});
+
+test("login accepts --account-token without guild id", async () => {
+  const a = io();
+  assert.equal(await run(["login", "--account-token", "cpat_1"], { ...a, prompt: async () => "" }), 0);
+  assert.deepEqual(readConfig(a.configPath).profiles.default, { accountToken: "cpat_1" });
 });
